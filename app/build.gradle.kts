@@ -11,8 +11,8 @@ android {
         applicationId = "com.appsonar.kapkrakenzahn"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.3.2"
+        versionCode = 9
+        versionName = "1.3.3"
     }
 
     // Keystore und Passwort kommen aus GitHub-Secrets (siehe build.yml).

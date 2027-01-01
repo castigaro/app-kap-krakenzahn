@@ -2,6 +2,7 @@ package com.appsonar.kapkrakenzahn
 
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
+import com.appsonar.common.llm.ModelSet
 import com.appsonar.common.llm.ProviderSettingsController
 import com.appsonar.kapkrakenzahn.data.AppSettings
 import com.appsonar.kapkrakenzahn.databinding.ActivitySettingsBinding
@@ -21,7 +22,7 @@ class SettingsActivity : AppCompatActivity() {
         setSupportActionBar(binding.toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
-        ProviderSettingsController(this, binding.providerSettings)
+        ProviderSettingsController(this, binding.providerSettings, ModelSet.AKTUELL)
 
         binding.switchTts.isChecked = AppSettings.isTtsEnabled(this)
         binding.switchSfx.isChecked = AppSettings.isSfxEnabled(this)

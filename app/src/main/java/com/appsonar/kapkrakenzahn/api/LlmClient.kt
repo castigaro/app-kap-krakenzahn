@@ -1,13 +1,16 @@
 package com.appsonar.kapkrakenzahn.api
 
 import android.content.Context
+import com.appsonar.common.llm.LlmRequestParams
 import com.appsonar.common.llm.ModelPricing
+import com.appsonar.common.llm.ModelSet
 import com.appsonar.common.llm.ProviderSettings
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -23,7 +26,11 @@ object LlmClient {
 
     private val JSON = "application/json".toMediaType()
 
-    private val client = OkHttpClient.Builder()
+    /** Obergrenze der sichtbaren Antwort; Denkphase regelt [LlmRequestParams]. */
+    private const val MAX_TOKENS = 1024
+
+    /** Für Tests ersetzbar (kurze Zeitlimits). */
+    internal var client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
@@ -43,14 +50,29 @@ object LlmClient {
     var openAiUrl = "https://api.openai.com/v1/chat/completions"
 
     fun chat(context: Context, systemPrompt: String, turns: List<Turn>): String {
-        val config = ProviderSettings.activeConfig(context)
+        val config = ProviderSettings.activeConfig(context, ModelSet.AKTUELL)
             ?: throw ApiException("Kein aktiver API-Key — in den Einstellungen hinterlegen oder aktivieren.")
-        return if (config.provider == ProviderSettings.PROVIDER_OPENAI) {
-            requestOpenAi(context, config, systemPrompt, turns)
-        } else {
-            requestAnthropic(context, config, systemPrompt, turns)
+        return try {
+            if (config.provider == ProviderSettings.PROVIDER_OPENAI) {
+                requestOpenAi(context, config, systemPrompt, turns)
+            } else {
+                requestAnthropic(context, config, systemPrompt, turns)
+            }
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw netzfehler(e)
         }
     }
+
+    /** Netzfehler im Klartext — die Oberfläche zeigt die Meldung direkt an. */
+    private fun netzfehler(e: IOException) = ApiException(
+        when (e) {
+            is java.net.UnknownHostException -> "Keine Internetverbindung — der KI-Dienst ist nicht erreichbar."
+            is java.net.SocketTimeoutException -> "Die KI hat nicht rechtzeitig geantwortet (Zeitüberschreitung)."
+            else -> "Die Verbindung zum KI-Dienst ist abgebrochen."
+        },
+    )
 
     private fun trackCost(
         context: Context,
@@ -78,7 +100,7 @@ object LlmClient {
         }
         val body = JSONObject().apply {
             put("model", config.model)
-            put("max_tokens", 1024)
+            LlmRequestParams.applyAnthropic(this, config.model, MAX_TOKENS)
             put("system", systemPrompt)
             put("messages", messages)
         }
@@ -105,6 +127,9 @@ object LlmClient {
             }
             if (json.optString("stop_reason") == "refusal") {
                 throw ApiException("Die Anfrage wurde vom Modell abgelehnt.")
+            }
+            if (json.optString("stop_reason") == "max_tokens") {
+                throw ApiException("Antwort abgeschnitten (Token-Limit erreicht).")
             }
             val contentArr = json.getJSONArray("content")
             for (i in 0 until contentArr.length()) {
@@ -135,7 +160,7 @@ object LlmClient {
         }
         val body = JSONObject().apply {
             put("model", config.model)
-            put("max_tokens", 1024)
+            LlmRequestParams.applyOpenAi(this, config.model, MAX_TOKENS)
             put("messages", messages)
         }
 
@@ -158,8 +183,14 @@ object LlmClient {
                     outputTokens = usage.optLong("completion_tokens", 0L),
                 )
             }
-            return json.getJSONArray("choices").getJSONObject(0)
-                .getJSONObject("message").getString("content").trim()
+            val choice = json.getJSONArray("choices").getJSONObject(0)
+            if (choice.optString("finish_reason") == "length") {
+                throw ApiException("Antwort abgeschnitten (Token-Limit erreicht).")
+            }
+            val message = choice.getJSONObject("message")
+            val text = if (message.isNull("content")) "" else message.getString("content").trim()
+            if (text.isEmpty()) throw ApiException("Leere Antwort vom Modell.")
+            return text
         }
     }
 
@@ -180,6 +211,11 @@ object LlmClient {
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}')
         if (start < 0 || end <= start) throw ApiException("Antwort nicht lesbar: $text")
-        return JSONObject(text.substring(start, end + 1))
+        // Als ApiException, damit die UI auf den Ersatz-Dialog ausweicht.
+        return try {
+            JSONObject(text.substring(start, end + 1))
+        } catch (e: JSONException) {
+            throw ApiException("Antwort nicht lesbar: ${e.message}")
+        }
     }
 }
