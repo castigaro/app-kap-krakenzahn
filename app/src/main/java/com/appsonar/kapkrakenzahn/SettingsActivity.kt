@@ -22,7 +22,7 @@ class SettingsActivity : AppCompatActivity() {
         setSupportActionBar(binding.toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
-        ProviderSettingsController(this, binding.providerSettings, ModelSet.AKTUELL)
+        ProviderSettingsController(this, binding.providerSettings, ModelSet.CURRENT)
 
         binding.switchTts.isChecked = AppSettings.isTtsEnabled(this)
         binding.switchSfx.isChecked = AppSettings.isSfxEnabled(this)
